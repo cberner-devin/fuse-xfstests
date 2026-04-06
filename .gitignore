@@ -226,3 +226,5 @@ tags
 # cscope files
 cscope.*
 ncscope.*
+
+.idea/

@@ -59,6 +59,15 @@ _attr_get_max()
 	xfs|udf|pvfs2|9p|ceph|fuse|nfs|ceph-fuse)
 		max_attrs=1000
 		;;
+	fuse.gocryptfs)
+		# Plain ext4 takes ~110 attributes of the form
+		#   user.attribute_XXX="value.XXX".
+		# With gocryptfs on top, this expands to something like
+		#   user.gocryptfs.01E0YS5ajpK...[40 bytes binary],
+		# reducing the maximum number of attributes before ENOSPC to 36.
+		# Set to 30 to leave some headroom.
+		max_attrs=30
+		;;
 	ext2|ext3|ext4)
 		# For 4k blocksizes, most of the attributes have an attr_name of
 		# "attribute_NN" which is 12, and "value_NN" which is 8.

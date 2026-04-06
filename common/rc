@@ -430,6 +430,18 @@ _try_scratch_mount()
 	if [ "$FSTYP" == "overlay" ]; then
 		_overlay_scratch_mount $*
 		return $?
+	elif [ "$FSTYP" == "fuse.gocryptfs" ]; then
+		_gocryptfs_mount $SCRATCH_DEV $SCRATCH_MNT $*
+		return $?
+	elif [ "$FSTYP" == "fuse.fleetfs" ]; then
+		_fleetfs_mount $SCRATCH_SERVER $SCRATCH_MNT $*
+		return $?
+	elif [ "$FSTYP" == "fuse.fuser" ]; then
+		_fuser_mount $SCRATCH_DEV $SCRATCH_MNT $*
+		return $?
+	elif [ "$FSTYP" == "fuse.loopback" ]; then
+		_gofuse_loopback_mount $SCRATCH_DEV $SCRATCH_MNT $*
+		return $?
 	fi
 	_mount -t $FSTYP$FUSE_SUBTYP `_scratch_mount_options $*`
 	mount_ret=$?
@@ -506,7 +518,7 @@ _scratch_unmount()
 	overlay)
 		_overlay_scratch_unmount
 		;;
-	btrfs)
+	btrfs|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
 		_unmount $SCRATCH_MNT
 		;;
 	tmpfs)
@@ -526,6 +538,27 @@ _scratch_umount_idmapped()
 _scratch_remount()
 {
     local opts="$1"
+
+    if [ -z "$opts" ]; then
+        # generic/416 calls this function without any options
+        return 0
+    fi
+    if [ "$FSTYP" == "fuse.gocryptfs" -a "$opts" == "ro" ]; then
+        _gocryptfs_mount $SCRATCH_DEV $SCRATCH_MNT -o remount,ro
+        return $?
+    elif [ "$FSTYP" == "fuse.gocryptfs" ]; then
+        echo "_scratch_remount: gocryptfs does not support option '$opts'"
+        return 1
+    elif [ "$FSTYP" == "fuse.fleetfs" ]; then
+        echo "_scratch_remount: fuse.fleetfs does not support any options (wanted: '$opts')"
+        return 1
+    elif [ "$FSTYP" == "fuse.fuser" ]; then
+        echo "_scratch_remount: fuse.fuser does not support any options (wanted: '$opts')"
+        return 1
+    elif [ "$FSTYP" == "fuse.loopback" ]; then
+        echo "_scratch_remount: fuse.loopback does not support any options (wanted: '$opts')"
+        return 1
+    fi
 
     if test -n "$opts"; then
 	_try_scratch_mount "-o remount,$opts"
@@ -688,6 +721,18 @@ _test_mount()
     elif [ "$FSTYP" == "overlay" ]; then
         _overlay_test_mount $*
         return $?
+    elif [ "$FSTYP" == "fuse.gocryptfs" ]; then
+        _gocryptfs_mount $TEST_DEV $TEST_DIR $*
+        return $?
+    elif [ "$FSTYP" == "fuse.fleetfs" ]; then
+        _fleetfs_mount $TEST_SERVER $TEST_DIR $*
+        return $?
+    elif [ "$FSTYP" == "fuse.fuser" ]; then
+        _fuser_mount $TEST_DEV $TEST_DIR $*
+        return $?
+    elif [ "$FSTYP" == "fuse.loopback" ]; then
+        _gofuse_loopback_mount $TEST_DEV $TEST_DIR $*
+        return $?
     fi
 
     _test_options mount
@@ -703,6 +748,8 @@ _test_unmount()
 {
 	if [ "$FSTYP" == "overlay" ]; then
 		_overlay_test_unmount
+	elif [ "$FSTYP" == "fuse.gocryptfs" -o "$FSTYP" == "fuse.loopback" -o "$FSTYP" == "fuse.fleetfs" -o "$FSTYP" == "fuse.fuser" ]; then
+		_unmount $TEST_DIR
 	else
 		_unmount $TEST_DEV
 	fi
@@ -849,7 +896,7 @@ _test_mkfs()
     9p)
 	# do nothing for 9p
 	;;
-    fuse)
+    fuse|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
 	# do nothing for fuse
 	;;
     virtiofs)
@@ -904,7 +951,7 @@ _try_mkfs_dev()
     9p)
 	# do nothing for 9p
 	;;
-    fuse)
+    fuse|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
 	# do nothing for fuse
 	;;
     virtiofs)
@@ -981,7 +1028,15 @@ _scratch_mkfs()
 	local mkfs_status
 
 	case $FSTYP in
-	nfs*|afs|cifs|ceph|overlay|glusterfs|pvfs2|9p|fuse|virtiofs)
+	fuse.gocryptfs)
+		_scratch_mkfs_gocryptfs_sized 1G $SCRATCH_DEV
+		return $?
+		;;
+	fuse.loopback)
+		_scratch_mkfs_gofuse_loopback_sized 1G $SCRATCH_DEV
+		return $?
+		;;
+	nfs*|afs|cifs|ceph|overlay|glusterfs|pvfs2|9p|fuse|virtiofs|fuse.fleetfs|fuse.fuser)
 		# unable to re-create this fstyp, just remove all files in
 		# $SCRATCH_MNT to avoid EEXIST caused by the leftover files
 		# created in previous runs
@@ -1383,6 +1438,9 @@ _try_scratch_mkfs_sized()
 		# mkfs.f2fs requires # of sectors as an input for the size
 		local sector_size=`blockdev --getss $SCRATCH_DEV`
 		$MKFS_F2FS_PROG -f $MKFS_OPTIONS "$@" $SCRATCH_DEV `expr $fssize / $sector_size`
+		;;
+	fuse.gocryptfs)
+		_scratch_mkfs_gocryptfs_sized $fssize $SCRATCH_DEV
 		;;
 	tmpfs)
 		local free_mem=`_free_memory_bytes`
@@ -1959,6 +2017,32 @@ _check_mounted_on()
 	local mnt=$4
 	local type=$5
 
+	# FUSE filesystems use findmnt by target instead of source
+	case "$type" in
+	fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
+		local search_type=""
+		case "$type" in
+		fuse.fleetfs)
+			search_type="fleetfs"
+			;;
+		fuse.fuser)
+			search_type="fuser"
+			;;
+		esac
+
+		local mount_rec=`findmnt -rncv -S $search_type -T $mnt -o SOURCE,TARGET`
+		[ -n "$mount_rec" ] || return 1 # 1 = not mounted
+
+		if [ "$mount_rec" != "$search_type $mnt" ]; then
+			echo "$devname=$dev is mounted but not on $mntname=$mnt - aborting"
+			echo "Already mounted result:"
+			echo $mount_rec
+			return 2 # 2 = mounted on wrong mnt
+		fi
+		return 0
+		;;
+	esac
+
 	# this check doesn't work on ceph-fuse
 	if [ "$dev" != "ceph-fuse" ]; then
 		_check_if_dev_already_mounted $dev $mnt
@@ -1991,6 +2075,11 @@ _require_scratch_nocheck()
 		fi
 		if [ ! -d "$SCRATCH_MNT" ]; then
 			_notrun "this test requires a valid \$SCRATCH_MNT"
+		fi
+		;;
+	fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
+		if [ ! -d "$SCRATCH_MNT" ]; then
+			_notrun "this test requires a directory for \$SCRATCH_MNT"
 		fi
 		;;
 	9p|fuse|virtiofs)
@@ -2090,7 +2179,7 @@ _require_scratch_nocheck()
 		 ;;
     esac
 
-    _check_mounted_on SCRATCH_DEV $SCRATCH_DEV SCRATCH_MNT $SCRATCH_MNT
+    _check_mounted_on SCRATCH_DEV $SCRATCH_DEV SCRATCH_MNT $SCRATCH_MNT $FSTYP
     local err=$?
     [ $err -le 1 ] || _exit 1
     if [ $err -eq 0 ]
@@ -2209,6 +2298,8 @@ _require_test_delalloc()
 _require_test()
 {
     case "$FSTYP" in
+	fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
+		;;
 	glusterfs)
 		echo $TEST_DEV | grep -E -q ":/?" > /dev/null 2>&1
 		if [ -z "$TEST_DEV" -o "$?" != "0" ]; then
@@ -3674,7 +3765,7 @@ _check_test_fs()
     9p)
 	# no way to check consistency for 9p
 	;;
-    fuse)
+    fuse|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
 	# no way to check consistency for fuse
 	;;
     virtiofs)
@@ -3736,7 +3827,7 @@ _check_dev_fs()
     9p)
 	# no way to check consistency for 9p
 	;;
-    fuse)
+    fuse|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
 	# no way to check consistency for fuse
 	;;
     virtiofs)

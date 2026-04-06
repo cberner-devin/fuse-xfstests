@@ -359,7 +359,7 @@ _common_mount_opts()
 	9p)
 		echo $PLAN9_MOUNT_OPTIONS
 		;;
-	fuse)
+	fuse|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser)
 		echo $FUSE_MOUNT_OPTIONS
 		;;
 	xfs)
@@ -536,6 +536,15 @@ _source_specific_fs()
 		;;
 	fuse)
 		;;
+	fuse.gocryptfs|fuse.loopback)
+		. ./common/gocryptfs
+		;;
+	fuse.fleetfs)
+		. ./common/fleetfs
+		;;
+	fuse.fuser)
+		. ./common/fuser
+		;;
 	ceph)
 		. ./common/ceph
 		;;
@@ -609,7 +618,7 @@ _check_device()
 	fi
 
 	case "$FSTYP" in
-	9p|fuse|tmpfs|virtiofs|afs)
+	9p|fuse|fuse.gocryptfs|fuse.loopback|fuse.fleetfs|fuse.fuser|tmpfs|virtiofs|afs)
 		# 9p, fuse, virtiofs and afs mount tags are just plain strings,
 		# so anything is allowed tmpfs doesn't use mount source, ignore
 		;;
